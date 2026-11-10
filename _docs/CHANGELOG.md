@@ -3,7 +3,7 @@
 All notable changes to Ping to Map (P2M) will be documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) — [Semver](https://semver.org/)
 
-## v1.2.3 - Unreleased
+## v1.2.3 - 2026-10-07
 
 - Use the same release filename format for both map editions: `ping-to-map-<journeymap|xaero>-<modversion>+<loader>-<minecraft>.jar`.
 - Fix JourneyMap 5.10.5 waypoint registration on Forge 1.20.1.
