@@ -11,7 +11,7 @@ import net.neoforged.fml.config.ModConfig;
 import org.slf4j.Logger;
 
 /**
- * Ping to Map: Fabric 1.21.11 entry (CLIENT only)。
+ * Ping to Map: Fabric 26.3 entry (CLIENT only)。
  *
  * Mixin 経由で Ping-Wheel の {@code PingManager.acceptPingPacket} をフックし、
  * 受信した ping を JourneyMap に一時 waypoint として登録する。
@@ -32,6 +32,6 @@ public class PingToMapFabric implements ClientModInitializer {
         // ワールド退出時に追跡中の ping waypoint を全削除 (リーク防止)
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> JourneyMapClientHook.clearAll());
 
-        LOGGER.info("Ping to Map (Fabric 1.21.11) initialized");
+        LOGGER.info("Ping to Map (Fabric 26.3) initialized");
     }
 }
