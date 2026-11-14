@@ -1,5 +1,7 @@
 Drops a temporary JourneyMap waypoint the instant someone pings a spot with Ping-Wheel.
 
+**Also available for [Xaero's Minimap](https://www.curseforge.com/minecraft/mc-mods/ping-to-map-xaeros).**
+
 You ping "come here" with Ping-Wheel, but it never shows on the map, so on big builds people still can't find the spot. This addon puts a waypoint there the moment a ping happens, and by default it disappears together with the Ping-Wheel ping so the map stays tidy.
 
 **Features**
