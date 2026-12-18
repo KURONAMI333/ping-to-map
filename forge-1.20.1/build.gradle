@@ -124,17 +124,42 @@ repositories {
     }
 }
 
+configurations {
+    // JM 6.x (Forge 1.20.1) の配布 jar から内包 v2 API jar を取り出すための取得専用 configuration
+    jm6Bundle
+}
+
+def jmRuntime = (findProperty('jmRuntime') ?: '5').toString()
+if (!(jmRuntime in ['5', '6'])) {
+    throw new GradleException("Unsupported jmRuntime '${jmRuntime}': use 5 or 6")
+}
+
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
 
     compileOnly 'org.spongepowered:mixin:0.8.5'
 
-    // Ping-Wheel + JM 5.10.5 via libs-local (Modrinth 307 redirect 問題回避)
+    // Ping-Wheel + JM 5.10.5 (v1 API) via libs-local (Modrinth 307 redirect 問題回避)
     compileOnly fg.deobf(files("libs-local/Ping-Wheel-1.12.1-forge-1.20.1.jar"))
     compileOnly fg.deobf(files("libs-local/journeymap-1.20.1-5.10.5-forge.jar"))
 
+    // JM 6.x (v2 API): 配布 jar に jarjar 同梱された API jar を compileOnly に足す
+    jm6Bundle "maven.modrinth:journeymap:${jm6_version}"
+    compileOnly files(provider {
+        zipTree(configurations.jm6Bundle.singleFile).matching {
+            include 'META-INF/jarjar/journeymap-api-forge-*.jar'
+        }.files
+    })
+
     runtimeOnly fg.deobf("devlocal:pingwheel:1")  // 実行用 (dev-maven 経由で remap)
-    runtimeOnly fg.deobf("devlocal:journeymap:1")  // 実行用 (dev-maven 経由で remap + mixin 定数の開発名化)
+    if (jmRuntime == '6') {
+        // -PjmRuntime=6: JourneyMap 6.0.x (v2 API) で dev 実行
+        runtimeOnly fg.deobf("maven.modrinth:journeymap:${jm6_version}")
+    } else {
+        // 既定 (-PjmRuntime=5): JourneyMap 5.10.5 (v1 API) で dev 実行
+        // dev-maven 経由で remap + mixin 定数の開発名化
+        runtimeOnly fg.deobf("devlocal:journeymap:1")
+    }
 }
 
 tasks.named('processResources', ProcessResources).configure {

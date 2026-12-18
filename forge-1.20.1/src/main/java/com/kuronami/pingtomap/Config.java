@@ -3,7 +3,7 @@ package com.kuronami.pingtomap;
 import net.minecraftforge.common.ForgeConfigSpec;
 
 /**
- * Ping to Map CLIENT 設定 (Forge 1.21.1)。
+ * Ping to Map CLIENT 設定 (Forge 1.20.1)。
  */
 public final class Config {
     private static final ForgeConfigSpec.Builder B = new ForgeConfigSpec.Builder();

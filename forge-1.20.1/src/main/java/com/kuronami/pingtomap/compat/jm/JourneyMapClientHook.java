@@ -12,13 +12,17 @@ import com.kuronami.pingtomap.PingToMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.fml.ModList;
 import nx.pingwheel.common.network.PingLocationS2CPacket;
 
 /**
- * Ping-Wheel S2C packet を JM 一時 waypoint に登録 (Forge 1.20.1, JM v1 API)。
- * 1.21+ の v2 API (WaypointFactory) と異なり、JM 5.10.5 の v1 API を使う。
+ * Ping-Wheel S2C packet を JM 一時 waypoint に登録 (Forge 1.20.1, JM v1/v2 API 両対応)。
+ * 起動時に読み込まれている API (v2 = JourneyMap 6.0.x / v1 = JourneyMap 5.10.x) を
+ * クラス名だけで判定し、API 型への参照は InnerV1 / InnerV2 に閉じ込めて
+ * 片方の API が無い環境でも NoClassDefFoundError を起こさない。
  *
  * 寿命は既定で Ping-Wheel の pingDuration に同期 ({@code resolveLifetimeSec})、毎 client tick
  * ({@code PingWaypointTicker}) で期限切れを掃除 → ワールド内の ping と waypoint が同時に消える。
@@ -27,6 +31,12 @@ public final class JourneyMapClientHook {
 
     private static final int BRAND_COLOR = 0x00FFFF;
     private static final Map<UUID, ScheduledRemoval> TRACKED = Collections.synchronizedMap(new LinkedHashMap<>());
+
+    private enum ApiKind { NONE, V1, V2 }
+
+    private static final boolean HAS_V2_API = classPresent("journeymap.api.v2.client.IClientAPI");
+    private static final boolean HAS_V1_API = classPresent("journeymap.client.api.IClientAPI");
+    private static final java.util.concurrent.atomic.AtomicBoolean WARNED_NO_API = new java.util.concurrent.atomic.AtomicBoolean();
 
     private record ScheduledRemoval(String waypointId, long expireAtNanos) {}
 
@@ -48,10 +58,58 @@ public final class JourneyMapClientHook {
             if (!Config.REGISTER_OWN_PINGS.get() && self != null && self.equals(author)) {
                 return;
             }
-            Inner.show(packet);
+            show(packet);
         } catch (Throwable t) {
             PingToMap.LOGGER.warn("JourneyMap ping waypoint show failed: {}", t.toString());
         }
+    }
+
+    private static void show(PingLocationS2CPacket packet) throws Exception {
+        if (Minecraft.getInstance().level == null) return;
+        ApiKind kind = resolveActiveApi();
+        if (kind == ApiKind.NONE) {
+            if (HAS_V2_API || HAS_V1_API) {
+                PingToMap.LOGGER.debug("JourneyMap API not yet initialized, skipping ping waypoint");
+            } else if (WARNED_NO_API.compareAndSet(false, true)) {
+                PingToMap.LOGGER.warn("JourneyMap is loaded, but neither v1 nor v2 API was found; ping waypoints disabled");
+            }
+            return;
+        }
+        sweepExpired();
+        removePrevious(packet.author());
+
+        Vec3 pos = packet.pos();
+        BlockPos bpos = new BlockPos(
+                (int) Math.floor(pos.x),
+                (int) Math.floor(pos.y),
+                (int) Math.floor(pos.z)
+        );
+
+        ResourceKey<Level> dim = Minecraft.getInstance().level.dimension();
+
+        String authorName = resolveAuthorName(packet.author());
+        String displayName = "📍 " + authorName + "'s Ping";
+
+        int color = BRAND_COLOR;
+        if (Config.USE_TEAM_COLOR.get()) {
+            Integer teamColor = resolveTeamColor(packet.author());
+            if (teamColor != null) color = teamColor;
+        }
+
+        String waypointId = kind == ApiKind.V2
+                ? InnerV2.show(bpos, displayName, dim, color)
+                : InnerV1.show(bpos, displayName, dim, color);
+
+        // 寿命は Ping-Wheel のピン表示時間に同期するのが既定 → 同時に消える
+        int lifetimeSec = resolveLifetimeSec();
+        // 0秒は次の掃除で削除し、-1だけを永続として追跡しない。
+        if (waypointId != null && lifetimeSec >= 0) {
+            long expireAt = System.nanoTime() + lifetimeSec * 1_000_000_000L;
+            TRACKED.put(packet.author(), new ScheduledRemoval(waypointId, expireAt));
+        }
+
+        PingToMap.LOGGER.info("Ping waypoint registered: {} @ {} (color=0x{}, lifetime={}s)",
+                displayName, bpos, Integer.toHexString(color), lifetimeSec);
     }
 
     /**
@@ -68,7 +126,7 @@ public final class JourneyMapClientHook {
                 Map.Entry<UUID, ScheduledRemoval> e = it.next();
                 if (now - e.getValue().expireAtNanos >= 0) {
                     try {
-                        Inner.remove(e.getValue().waypointId);
+                        remove(e.getValue().waypointId);
                     } catch (Throwable t) {
                         PingToMap.LOGGER.debug("ping waypoint removal failed: {}", t.toString());
                     }
@@ -87,12 +145,46 @@ public final class JourneyMapClientHook {
         synchronized (TRACKED) {
             for (ScheduledRemoval r : TRACKED.values()) {
                 try {
-                    Inner.remove(r.waypointId);
+                    remove(r.waypointId);
                 } catch (Throwable t) {
                     PingToMap.LOGGER.debug("ping waypoint clearAll removal failed: {}", t.toString());
                 }
             }
             TRACKED.clear();
+        }
+    }
+
+    private static void remove(String waypointId) {
+        ApiKind kind = resolveActiveApi();
+        if (kind == ApiKind.V2) {
+            InnerV2.remove(waypointId);
+        } else if (kind == ApiKind.V1) {
+            InnerV1.remove(waypointId);
+        }
+    }
+
+    private static void removePrevious(UUID author) {
+        ScheduledRemoval prev = TRACKED.remove(author);
+        if (prev == null) return;
+        try {
+            remove(prev.waypointId);
+        } catch (Throwable t) {
+            PingToMap.LOGGER.debug("previous ping waypoint removal failed: {}", t.toString());
+        }
+    }
+
+    private static ApiKind resolveActiveApi() {
+        if (HAS_V2_API && InnerV2.isReady()) return ApiKind.V2;
+        if (HAS_V1_API && InnerV1.isReady()) return ApiKind.V1;
+        return ApiKind.NONE;
+    }
+
+    private static boolean classPresent(String name) {
+        try {
+            Class.forName(name, false, JourneyMapClientHook.class.getClassLoader());
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -116,52 +208,83 @@ public final class JourneyMapClientHook {
         return Config.WAYPOINT_LIFETIME_SEC.get();
     }
 
-    private static final class Inner {
-        static void show(PingLocationS2CPacket packet) throws Exception {
-            if (Minecraft.getInstance().level == null) return;
+    private static String resolveAuthorName(UUID authorId) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null && mc.player.getUUID().equals(authorId)) {
+            return mc.player.getGameProfile().getName();
+        }
+        if (mc.getConnection() != null) {
+            net.minecraft.client.multiplayer.PlayerInfo info = mc.getConnection().getPlayerInfo(authorId);
+            if (info != null) return info.getProfile().getName();
+        }
+        if (mc.level != null && mc.level.getPlayerByUUID(authorId) instanceof AbstractClientPlayer p) {
+            return p.getGameProfile().getName();
+        }
+        return "Player";
+    }
+
+    /** Tab 一覧なら追跡範囲外の仲間からもチーム色を取得できる。 */
+    private static Integer resolveTeamColor(UUID authorId) {
+        Minecraft mc = Minecraft.getInstance();
+        net.minecraft.world.scores.PlayerTeam team = null;
+        if (mc.getConnection() != null) {
+            net.minecraft.client.multiplayer.PlayerInfo info = mc.getConnection().getPlayerInfo(authorId);
+            if (info != null) team = info.getTeam();
+        }
+        if (team == null && mc.level != null) {
+            net.minecraft.world.entity.player.Player p = mc.level.getPlayerByUUID(authorId);
+            if (p != null) team = (net.minecraft.world.scores.PlayerTeam) p.getTeam();
+        }
+        if (team == null) return null;
+        net.minecraft.ChatFormatting fmt = team.getColor();
+        return fmt != null ? fmt.getColor() : null;
+    }
+
+    /** JourneyMap 6.0.x (v2 API) 参照を閉じ込める。 */
+    private static final class InnerV2 {
+        static boolean isReady() {
+            return PingToMapJourneyMapV2Plugin.api != null;
+        }
+
+        static String show(BlockPos bpos, String displayName, ResourceKey<Level> dim, int color) {
+            journeymap.api.v2.client.IClientAPI api = PingToMapJourneyMapV2Plugin.api;
+            journeymap.api.v2.common.waypoint.Waypoint wp =
+                    journeymap.api.v2.common.waypoint.WaypointFactory.createWaypoint(
+                            PingToMap.MODID,
+                            bpos,
+                            displayName,
+                            dim,
+                            /*persistent=*/ false
+                    );
+            wp.setColor(color);
+            api.addWaypoint(PingToMap.MODID, wp);
+            return wp.getGuid();
+        }
+
+        static void remove(String waypointId) {
+            journeymap.api.v2.client.IClientAPI api = PingToMapJourneyMapV2Plugin.api;
+            if (api == null) return;
+            journeymap.api.v2.common.waypoint.Waypoint wp = api.getWaypoint(PingToMap.MODID, waypointId);
+            if (wp != null) {
+                api.removeWaypoint(PingToMap.MODID, wp);
+            }
+        }
+    }
+
+    /** JourneyMap 5.10.x (v1 API) 参照を閉じ込める。 */
+    private static final class InnerV1 {
+        static boolean isReady() {
+            return PingToMapJourneyMapPlugin.api != null;
+        }
+
+        static String show(BlockPos bpos, String displayName, ResourceKey<Level> dim, int color) throws Exception {
             journeymap.client.api.IClientAPI api = PingToMapJourneyMapPlugin.api;
-            if (api == null) {
-                PingToMap.LOGGER.debug("JourneyMap API not yet initialized, skipping ping waypoint");
-                return;
-            }
-            sweepExpired();
-            removePrevious(packet.author());
-
-            Vec3 pos = packet.pos();
-            BlockPos bpos = new BlockPos(
-                    (int) Math.floor(pos.x),
-                    (int) Math.floor(pos.y),
-                    (int) Math.floor(pos.z)
-            );
-
-            net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim =
-                    Minecraft.getInstance().level.dimension();
-
-            String authorName = resolveAuthorName(packet.author());
-            String displayName = "📍 " + authorName + "'s Ping";
-
-            int color = BRAND_COLOR;
-            if (Config.USE_TEAM_COLOR.get()) {
-                Integer teamColor = resolveTeamColor(packet.author());
-                if (teamColor != null) color = teamColor;
-            }
-
             journeymap.client.api.display.Waypoint wp =
                     new journeymap.client.api.display.Waypoint(PingToMap.MODID, displayName, dim, bpos);
             wp.setColor(color);
             wp.setPersistent(false);
             api.show(wp);
-
-            // 寿命は Ping-Wheel のピン表示時間に同期するのが既定 → 同時に消える
-            int lifetimeSec = resolveLifetimeSec();
-            // 0秒は次の掃除で削除し、-1だけを永続として追跡しない。
-            if (lifetimeSec >= 0) {
-                long expireAt = System.nanoTime() + lifetimeSec * 1_000_000_000L;
-                TRACKED.put(packet.author(), new ScheduledRemoval(wp.getId(), expireAt));
-            }
-
-            PingToMap.LOGGER.info("Ping waypoint registered: {} @ {} (color=0x{}, lifetime={}s)",
-                    displayName, bpos, Integer.toHexString(color), lifetimeSec);
+            return wp.getId();
         }
 
         static void remove(String waypointId) {
@@ -171,48 +294,6 @@ public final class JourneyMapClientHook {
             if (wp != null) {
                 api.remove(wp);
             }
-        }
-
-        private static void removePrevious(UUID author) {
-            ScheduledRemoval prev = TRACKED.remove(author);
-            if (prev == null) return;
-            try {
-                remove(prev.waypointId);
-            } catch (Throwable t) {
-                PingToMap.LOGGER.debug("previous ping waypoint removal failed: {}", t.toString());
-            }
-        }
-
-        private static String resolveAuthorName(UUID authorId) {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.player != null && mc.player.getUUID().equals(authorId)) {
-                return mc.player.getGameProfile().getName();
-            }
-            if (mc.getConnection() != null) {
-                net.minecraft.client.multiplayer.PlayerInfo info = mc.getConnection().getPlayerInfo(authorId);
-                if (info != null) return info.getProfile().getName();
-            }
-            if (mc.level != null && mc.level.getPlayerByUUID(authorId) instanceof AbstractClientPlayer p) {
-                return p.getGameProfile().getName();
-            }
-            return "Player";
-        }
-
-        /** Tab 一覧なら追跡範囲外の仲間からもチーム色を取得できる。 */
-        private static Integer resolveTeamColor(UUID authorId) {
-            Minecraft mc = Minecraft.getInstance();
-            net.minecraft.world.scores.PlayerTeam team = null;
-            if (mc.getConnection() != null) {
-                net.minecraft.client.multiplayer.PlayerInfo info = mc.getConnection().getPlayerInfo(authorId);
-                if (info != null) team = info.getTeam();
-            }
-            if (team == null && mc.level != null) {
-                net.minecraft.world.entity.player.Player p = mc.level.getPlayerByUUID(authorId);
-                if (p != null) team = (net.minecraft.world.scores.PlayerTeam) p.getTeam();
-            }
-            if (team == null) return null;
-            net.minecraft.ChatFormatting fmt = team.getColor();
-            return fmt != null ? fmt.getColor() : null;
         }
     }
 }

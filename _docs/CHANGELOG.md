@@ -3,6 +3,11 @@
 All notable changes to Ping to Map (P2M) will be documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) — [Semver](https://semver.org/)
 
+## v1.2.4 - 2026-12-19 (Forge 1.20.1 only)
+
+### Fixed
+- Fix ping waypoints not appearing on JourneyMap 6.0.x in Forge 1.20.1 by adding JourneyMap v2 API support while keeping JourneyMap 5.10.5 (v1 API) compatibility.
+
 ## v1.2.3 - 2026-10-07
 
 - Use the same release filename format for both map editions: `ping-to-map-<journeymap|xaero>-<modversion>+<loader>-<minecraft>.jar`.

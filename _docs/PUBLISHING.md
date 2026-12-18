@@ -1,6 +1,6 @@
 # Publishing Checklist — Ping to Map
 
-準備中の版は **1.2.3**、既存15セル。配布先での公開状態は公開直前に直接確認する。この文書の版表記を公開済みの証拠にしない。
+現行の全体版は **1.2.3**、Forge 1.20.1 単独パッチ候補は **1.2.4**。配布先での公開状態は公開直前に直接確認する。この文書の版表記を公開済みの証拠にしない。
 
 ## 配布ファイル
 
@@ -17,7 +17,7 @@ JourneyMap版とXaero版は同じ命名形式を使う。MOD ID・namespace・�
 ## 適用条件
 
 Client only。Ping-Wheelは必須、地図MODはmetadata上optional。FabricはForge Config API Portも使用する。
-Forge 1.20.1はJourneyMap 5.10.5のv1 APIで照合済み。Fabric 1.20.1と新世代はJourneyMap 6.x。Fabric 1.20.1の連携も実装済みで、旧「JM無効・チャットのみ」の制限は現行版には当てはまらない。Forge 1.20.1のJM6と全ホストpatchの組合せは未確認。
+Forge 1.20.1は1.2.4でJourneyMap 6.0.x（v2 API）と5.10.5（v1 API）の両対応となり、JM 6.0.8 / 5.10.5＋Ping-Wheel 1.12.1で照合済み。Fabric 1.20.1と新世代はJourneyMap 6.x。Fabric 1.20.1の連携も実装済みで、旧「JM無効・チャットのみ」の制限は現行版には当てはまらない。
 
 正式15セルのclean build、JAR metadata・CRC・class・source binding、実ホストAPIの照合は実施済み。実ゲーム起動・マルチプレイ・GUIは今回未実施で、この文書は成功を主張しない。今回のファイル名変更ではJARの内容を変更せず、全セルの旧新SHAとentry CRC一致を検査する。改名だけを理由に全セルの再ビルド・GUI確認を追加しない。
 
